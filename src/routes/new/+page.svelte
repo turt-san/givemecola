@@ -1,6 +1,9 @@
 <script lang="ts">
+    import { addOfferToDB, getOfferByID } from "#lib/db.ts";
+    import { dateToDaysAndHours, deriveInfoFromOffer } from "#lib/helpers.ts";
     import { EtilbudsavisClient, type Offer } from "limbda/avis";
     import { BindDragAnimation } from "limbda/bindings";
+    import { genObjectText } from "limbda/utils/misc";
     import { onMount } from "svelte";
 
     let mounted = false;
@@ -10,24 +13,10 @@
     let offerIndex = $state(0);
 
     const offer = $derived(offers[offerIndex]);
-    const amountInSI = $derived(
-        offer.quantity.pieces.to *
-            offer.quantity.size.to *
-            offer.quantity.unit.si.factor,
-    );
-    const priceTable = $derived({
-        // total cans * liter in can (normalized to SI)
-        perLiter: offer.pricing.price / amountInSI,
-    });
+    const derivedInfo = $derived(deriveInfoFromOffer(offer));
+    const priceTable = $derived(derivedInfo.priceTable);
 
     const client = new EtilbudsavisClient();
-
-    const dateToDaysAndHours = (millis: number) => {
-        const totalHours = millis / 1000 / 60 / 60;
-        const hours = totalHours % 24;
-        const days = (totalHours - hours) / 24;
-        return { totalHours, hours, days };
-    };
 
     const expiresAt = $derived(new Date(offer.run_till));
     const expiresAtTable = $derived(dateToDaysAndHours(expiresAt - Date.now()));
@@ -38,9 +27,8 @@
         offers = await client.fetchQuery(query);
     };
 
-    const saveToShoppingList = (offer: Offer) => {
-        const { id } = offer;
-        localStorage.setItem(id, JSON.stringify(offer));
+    const saveOffer = (offer: Offer) => {
+        addOfferToDB($state.snapshot(offer));
     };
 
     const dragBinding = new BindDragAnimation(
@@ -62,33 +50,37 @@
         }
     });
 
+    let saved = $state(false);
+
+    $effect(() => {
+        if (offer) {
+            getOfferByID(offer.id).then((offer) => {
+                if (offer) {
+                    saved = true;
+                } else {
+                    saved = false;
+                }
+                console.log(saved);
+            });
+        } else {
+            saved = false;
+        }
+    });
+
     function moveIndex(increment: number) {
         let ni = offerIndex + increment;
-        if (ni > offers.length - 1) {
-            ni = 0;
-        } else if (ni < 0) {
+        if (ni < 0) {
             ni = offers.length - 1;
+        } else if (ni > offers.length - 1) {
+            ni = 0;
         }
         offerIndex = ni;
     }
 
-    const dbonerror = (event) => {
-        // note.appendChild(document.createElement("li")).textContent =
-        //     "Error loading database.";
-    };
-
     onMount(async () => {
-        query = localStorage.getItem("query") || "æg";
+        query = localStorage.getItem("query") || "cola";
         mounted = true;
         await getOffers();
-        console.log(offers);
-        const DBOpenRequest = window.indexedDB.open("savedOffers", 1);
-
-        DBOpenRequest.onerror = dbonerror;
-
-        DBOpenRequest.onupgradeneeded = (event) => {
-            const db = event.target.result;
-        };
     });
 </script>
 
@@ -114,10 +106,15 @@
                 >
                     <img src={offer.branding.logo} alt="" />
                 </div>
-                <div class="main-thumb" {@attach dragBinding.bind}>
+                <div class="main-thumb">
                     <button class="left-right-buttons left">Left</button>
                     <div class="sub-thumb">
-                        <img id="main-image" src={offer.images.thumb} alt="" />
+                        <img
+                            id="main-image"
+                            src={offer.images.thumb}
+                            alt=""
+                            {@attach dragBinding.bind}
+                        />
                         <svg
                             xmlns="http://www.w3.org/2000/svg"
                             width="24"
@@ -128,7 +125,13 @@
                             stroke-width="2"
                             stroke-linecap="round"
                             stroke-linejoin="round"
-                            class="lucide lucide-star preview-icon"
+                            class={[
+                                "lucide lucide-star preview-icon",
+                                { saved },
+                            ]}
+                            onclick={() => {
+                                saveOffer(offer);
+                            }}
                         >
                             <path
                                 d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"
@@ -264,6 +267,7 @@
 
     .lucide-star {
         --offset: 1rem;
+        z-index: 1000;
         right: var(--offset);
         bottom: var(--offset);
         padding: 0.3rem;
@@ -274,6 +278,10 @@
         transition:
             scale 300ms,
             fill 300ms;
+    }
+
+    .lucide-star.saved {
+        fill: rgb(255, 0, 255);
     }
 
     .lucide-star:hover {

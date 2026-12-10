@@ -11,6 +11,10 @@
 
     const routes = [
         {
+            display: "Tinder",
+            route: "/new",
+        },
+        {
             display: "Saved",
             route: "/saved",
         },
